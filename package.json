@@ -1,0 +1,29 @@
+{
+  "name": "doodoo-fps",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DooDoo — Competitive 1v1 3D Multiplayer FPS set in a Gurugram (GGM) neighborhood",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "dev:server": "node --watch server/index.js",
+    "dev:client": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "node server/index.js",
+    "test:server": "node tests/server.test.js",
+    "test:e2e": "node tests/e2e.playwright.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.1",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
