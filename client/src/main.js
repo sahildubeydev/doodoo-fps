@@ -57,6 +57,11 @@ window.__DOODOO_DEBUG__ = () => ({
   oppPos: game.latestOpp ? { x: game.latestOpp.x, y: game.latestOpp.y, z: game.latestOpp.z } : null,
   oppHealth: game.latestOpp?.health,
   fps: Math.round(game.currentFps),
+  rifleModel: game.weapons.rifleInfo,
+  vmPose: {
+    pos: game.weapons.root.position.toArray().map((n) => +n.toFixed(4)),
+    rot: [game.weapons.root.rotation.x, game.weapons.root.rotation.y, game.weapons.root.rotation.z].map((n) => +n.toFixed(4)),
+  },
 });
 
 window.addEventListener('beforeunload', () => {

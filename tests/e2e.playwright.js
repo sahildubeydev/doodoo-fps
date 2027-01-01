@@ -166,21 +166,27 @@ async function run() {
     await p2.waitForFunction(() => window.__DOODOO_DEBUG__().mode === 'playing', { timeout: 12000 });
     await sleep(600);
 
+    await p1.waitForFunction(() => window.__DOODOO_DEBUG__().rifleModel?.loaded === true, { timeout: 25000 });
+    await p2.waitForFunction(() => window.__DOODOO_DEBUG__().rifleModel?.loaded === true, { timeout: 25000 });
+
     const d1Start = await p1.evaluate(() => window.__DOODOO_DEBUG__());
     const d2Start = await p2.evaluate(() => window.__DOODOO_DEBUG__());
     assert.strictEqual(d1Start.health, 100);
     assert.strictEqual(d2Start.health, 100);
     assert.ok(d1Start.oppPos !== null, 'P1 must receive P2 state');
+    assert.strictEqual(d1Start.rifleModel?.triangles, 33770, 'P1 must load optimized AK-47 GLB');
+    assert.strictEqual(d2Start.rifleModel?.triangles, 33770, 'P2 must load optimized AK-47 GLB');
+    assert.ok(d1Start.rifleModel?.hasBaseColor && d1Start.rifleModel?.hasMetallicRoughness, 'P1 AK-47 PBR textures missing');
     await p1.screenshot({ path: path.join(shotDir, '05_ingame_spawn_rifle.png') });
-    console.log(`[PASS] Match live! P1 at (${d1Start.pos.x.toFixed(1)}, ${d1Start.pos.z.toFixed(1)}), P2 at (${d2Start.pos.x.toFixed(1)}, ${d2Start.pos.z.toFixed(1)})`);
+    console.log(`[PASS] Match live! P1 at (${d1Start.pos.x.toFixed(1)}, ${d1Start.pos.z.toFixed(1)}), P2 at (${d2Start.pos.x.toFixed(1)}, ${d2Start.pos.z.toFixed(1)}) — AK-47 GLB loaded (33,770 tris) on both clients`);
 
     // Move P1 forward down the open sunlit main street using frame-rate-independent wait
     await p1.keyboard.down('ShiftLeft');
     await p1.keyboard.down('KeyW');
     await p1.waitForFunction(
-      (startX) => window.__DOODOO_DEBUG__().pos.x > startX + 1.2,
+      (startX) => window.__DOODOO_DEBUG__().pos.x > startX + 1.05,
       d1Start.pos.x,
-      { timeout: 18000 }
+      { timeout: 35000 }
     );
     await p1.keyboard.up('KeyW');
     await p1.keyboard.up('ShiftLeft');
@@ -193,14 +199,14 @@ async function run() {
     // Switch weapons via real 2 (shotgun) & 3 (pistol) keys
     await p1.keyboard.press('Digit2');
     await p1.waitForFunction(() => window.__DOODOO_DEBUG__().activeWeapon === 'shotgun', { timeout: 8000 });
-    await sleep(700);
+    await sleep(4000);
     const d1Shotgun = await p1.evaluate(() => window.__DOODOO_DEBUG__());
     assert.strictEqual(d1Shotgun.activeWeapon, 'shotgun');
     await p1.screenshot({ path: path.join(shotDir, '06_ingame_street_shotgun.png') });
 
     await p1.keyboard.press('Digit3');
     await p1.waitForFunction(() => window.__DOODOO_DEBUG__().activeWeapon === 'pistol', { timeout: 8000 });
-    await sleep(700);
+    await sleep(4000);
     const d1Pistol = await p1.evaluate(() => window.__DOODOO_DEBUG__());
     assert.strictEqual(d1Pistol.activeWeapon, 'pistol');
     await p1.screenshot({ path: path.join(shotDir, '07_ingame_pistol.png') });

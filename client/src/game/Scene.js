@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 export class GameScene {
   constructor(canvas, settings = {}) {
@@ -19,9 +20,28 @@ export class GameScene {
     this.renderer.toneMappingExposure = 1.24;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.autoClear = false;
+
+    // Dedicated first-person viewmodel pass (prevents wall clipping & keeps crisp lighting)
+    this.vmScene = new THREE.Scene();
+    this.vmCamera = new THREE.PerspectiveCamera(
+      60,
+      window.innerWidth / Math.max(1, window.innerHeight),
+      0.01,
+      10
+    );
+    this.vmScene.add(this.vmCamera);
+
+    // Lightweight procedural environment map so gunmetal steel catches realistic reflections
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.pmremGenerator.compileEquirectangularShader();
+    this.vmEnvRT = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    this.vmScene.environment = this.vmEnvRT.texture;
+    this.vmScene.environmentIntensity = 0.55;
 
     this._createSkyDome();
     this._createLights();
+    this._createViewmodelLights();
     this.applyQuality(settings.graphicsQuality || 'high', settings.shadowQuality || 'medium');
     this.resize();
   }
@@ -94,6 +114,24 @@ export class GameScene {
     this.scene.add(this.fillLight);
   }
 
+  _createViewmodelLights() {
+    // Balanced warm/cool lighting so black gloves, wood grain & gunmetal steel stay crisp everywhere
+    this.vmHemi = new THREE.HemisphereLight(0xfff4e3, 0x80705e, 1.25);
+    this.vmScene.add(this.vmHemi);
+
+    this.vmKey = new THREE.DirectionalLight(0xffe7c4, 1.9);
+    this.vmKey.position.set(1.8, 2.6, 1.6);
+    this.vmScene.add(this.vmKey);
+
+    this.vmRim = new THREE.DirectionalLight(0xa4ccff, 0.85);
+    this.vmRim.position.set(-1.6, 1.1, -1.3);
+    this.vmScene.add(this.vmRim);
+
+    this.vmBounce = new THREE.DirectionalLight(0xf6e6cf, 0.62);
+    this.vmBounce.position.set(0.3, -1.2, 1.8);
+    this.vmScene.add(this.vmBounce);
+  }
+
   applyQuality(graphicsQuality = 'high', shadowQuality = 'medium') {
     const dpr = window.devicePixelRatio || 1;
     if (graphicsQuality === 'low') {
@@ -129,16 +167,23 @@ export class GameScene {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
+    this.vmCamera.aspect = w / Math.max(1, h);
+    this.vmCamera.updateProjectionMatrix();
     return { width: w, height: h };
   }
 
   render(camera) {
+    this.renderer.clear();
     this.renderer.render(this.scene, camera);
+    this.renderer.clearDepth();
+    this.renderer.render(this.vmScene, this.vmCamera);
   }
 
   dispose() {
     this.skyDome.geometry.dispose();
     this.skyDome.material.dispose();
+    if (this.vmEnvRT) this.vmEnvRT.dispose();
+    if (this.pmremGenerator) this.pmremGenerator.dispose();
     this.renderer.dispose();
   }
 }

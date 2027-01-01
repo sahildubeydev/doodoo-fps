@@ -1,36 +1,62 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WEAPONS, clamp } from '@shared/constants.js';
 
+const AK47_GLB_URL = '/assets/models/ak47_viewmodel.glb';
+
 export class WeaponView {
-  constructor(camera) {
-    this.camera = camera;
+  constructor(vmCamera, worldCamera, maxAnisotropy = 4) {
+    this.camera = vmCamera;
+    this.worldCamera = worldCamera;
+    this.maxAnisotropy = Math.min(8, maxAnisotropy || 4);
     this.root = new THREE.Group();
-    // Attach directly to FPS camera
     this.camera.add(this.root);
 
+    // Pre-allocated scratch vectors (zero per-frame GC allocations)
+    this._scratchVec = new THREE.Vector3();
+
+    this.rifleInfo = {
+      loaded: false,
+      error: null,
+      triangles: 0,
+      hasBaseColor: false,
+      hasMetallicRoughness: false,
+      meshNames: [],
+    };
+
+    // Slot 1 uses the supplied GLB exclusively (no procedural fallback).
     this.models = {
-      rifle: this._buildRifle(),
+      rifle: this._createRifleSlot(),
       shotgun: this._buildShotgun(),
       pistol: this._buildPistol(),
     };
 
     for (const key of Object.keys(this.models)) {
       this.models[key].group.visible = false;
+      this.models[key].group.traverse((obj) => {
+        obj.frustumCulled = false;
+      });
       this.root.add(this.models[key].group);
     }
 
     this.activeWeapon = 'rifle';
     this.models.rifle.group.visible = true;
 
-    // Animation state
+    // Animation state (spring-damped sway, bob, recoil, ADS, reload, equip)
     this.swayX = 0;
     this.swayY = 0;
+    this.swayVelX = 0;
+    this.swayVelY = 0;
+    this.swayRotX = 0;
+    this.swayRotY = 0;
     this.bobTime = 0;
+    this.bobWeight = 0;
     this.recoilZ = 0;
     this.recoilPitch = 0;
+    this.recoilRoll = 0;
     this.adsAmount = 0;
     this.flashTimer = 0;
-    this.reloadProgress = 0; // 0 = not reloading, 0..1
+    this.reloadProgress = 0;
     this.reloading = false;
     this.reloadDuration = 1.5;
     this.reloadElapsed = 0;
@@ -40,13 +66,13 @@ export class WeaponView {
     this.pumpTimer = 0;
     this.slideKick = 0;
 
-    // Hip & ADS local rest transforms per weapon
+    // CS2-style lower-center viewmodel framing poses (barrel aligned forward down -Z)
     this.poses = {
       rifle: {
-        hipPos: new THREE.Vector3(0.24, -0.23, -0.44),
-        adsPos: new THREE.Vector3(0.0, -0.155, -0.32),
-        hipRot: new THREE.Euler(0, 0.03, 0),
-        muzzleLocal: new THREE.Vector3(0, 0.035, -0.58),
+        hipPos: new THREE.Vector3(0.145, -0.235, -0.415),
+        adsPos: new THREE.Vector3(-0.012, -0.205, -0.42),
+        hipRot: new THREE.Euler(0.015, 0.04, -0.015),
+        muzzleLocal: new THREE.Vector3(0.002, 0.122, -0.455),
       },
       shotgun: {
         hipPos: new THREE.Vector3(0.25, -0.24, -0.42),
@@ -61,6 +87,8 @@ export class WeaponView {
         muzzleLocal: new THREE.Vector3(0, 0.048, -0.24),
       },
     };
+
+    this._loadAk47Viewmodel();
   }
 
   _createMuzzleFlash() {
@@ -68,13 +96,13 @@ export class WeaponView {
     const mat = new THREE.MeshBasicMaterial({
       color: 0xffd275,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), mat);
-    const fin1 = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.065), mat);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), mat);
+    const fin1 = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.058), mat);
     const fin2 = fin1.clone();
     fin2.rotation.z = Math.PI / 2;
     const fin3 = fin1.clone();
@@ -83,101 +111,99 @@ export class WeaponView {
     fin4.rotation.z = -Math.PI / 4;
     g.add(core, fin1, fin2, fin3, fin4);
     g.visible = false;
+    g.traverse((o) => {
+      o.frustumCulled = false;
+    });
     return g;
   }
 
-  _buildRifle() {
+  _createRifleSlot() {
     const group = new THREE.Group();
-    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.36, metalness: 0.78 });
-    const polymer = new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.72, metalness: 0.15 });
-    const wood = new THREE.MeshStandardMaterial({ color: 0x7b4c2d, roughness: 0.65, metalness: 0.05 });
-    const accent = new THREE.MeshStandardMaterial({ color: 0xff6b2b, roughness: 0.4, metalness: 0.25 });
-    const sightGlass = new THREE.MeshBasicMaterial({ color: 0x3ef0a5, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
-
-    // Receiver
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.075, 0.36), gunMetal);
-    group.add(body);
-    // Upper dust cover
-    const top = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.025, 0.32), polymer);
-    top.position.set(0, 0.044, 0.01);
-    group.add(top);
-    // Wood handguard (AK-inspired GGM look!)
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.056, 0.2), wood);
-    guard.position.set(0, 0.002, -0.25);
-    group.add(guard);
-    // Barrel
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.32, 8), gunMetal);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.022, -0.44);
-    group.add(barrel);
-    // Gas tube
-    const gas = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.2, 8), gunMetal);
-    gas.rotation.x = Math.PI / 2;
-    gas.position.set(0, 0.048, -0.28);
-    group.add(gas);
-    // Muzzle brake
-    const brake = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.015, 0.055, 8), gunMetal);
-    brake.rotation.x = Math.PI / 2;
-    brake.position.set(0, 0.022, -0.58);
-    group.add(brake);
-    // Curved mag (movable during reload)
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.14, 0.064), polymer);
-    mag.position.set(0, -0.092, -0.08);
-    mag.rotation.x = 0.26;
-    group.add(mag);
-    // Pistol grip
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.11, 0.048), wood);
-    grip.position.set(0, -0.075, 0.11);
-    grip.rotation.x = -0.32;
-    group.add(grip);
-    // Stock
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.07, 0.24), wood);
-    stock.position.set(0, -0.022, 0.28);
-    stock.rotation.x = -0.08;
-    group.add(stock);
-    // Accent tactical stripe
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.01, 0.1), accent);
-    stripe.position.set(0, 0.012, -0.04);
-    group.add(stripe);
-    // Reflex sight housing
-    const opticBase = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.016, 0.075), polymer);
-    opticBase.position.set(0, 0.062, 0.02);
-    const opticFrameL = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.036, 0.045), polymer);
-    opticFrameL.position.set(-0.02, 0.082, 0.02);
-    const opticFrameR = opticFrameL.clone();
-    opticFrameR.position.x = 0.02;
-    const opticLens = new THREE.Mesh(new THREE.PlaneGeometry(0.034, 0.03), sightGlass);
-    opticLens.position.set(0, 0.082, 0.02);
-    const redDot = new THREE.Mesh(new THREE.CircleGeometry(0.0028, 8), new THREE.MeshBasicMaterial({ color: 0xff5a2c }));
-    redDot.position.set(0, 0.082, 0.019);
-    group.add(opticBase, opticFrameL, opticFrameR, opticLens, redDot);
-
-    // Front iron post
-    const frontPost = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.036, 0.016), gunMetal);
-    frontPost.position.set(0, 0.048, -0.52);
-    group.add(frontPost);
-
-    // First-person forearms angled naturally from lower corners
-    const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x222933, roughness: 0.85 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xc28e67, roughness: 0.78 });
-    const leftHand = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.048, 0.075), skinMat);
-    leftHand.position.set(-0.024, -0.036, -0.22);
-    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.34), sleeveMat);
-    leftArm.position.set(-0.135, -0.105, -0.09);
-    leftArm.rotation.set(0.24, -0.62, 0.14);
-    const rightHand = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.055, 0.068), skinMat);
-    rightHand.position.set(0.02, -0.068, 0.11);
-    const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.072, 0.28), sleeveMat);
-    rightArm.position.set(0.088, -0.125, 0.23);
-    rightArm.rotation.set(0.28, 0.28, -0.1);
-    group.add(leftHand, leftArm, rightHand, rightArm);
+    group.name = 'ak47_slot_root';
 
     const flash = this._createMuzzleFlash();
-    flash.position.set(0, 0.024, -0.64);
-    flash.scale.setScalar(1.0);
+    // Exact AK-47 bore tip after 0.88 scale and +0.062 rad Y alignment
+    flash.position.set(0.002, 0.122, -0.455);
+    flash.scale.setScalar(1.05);
     group.add(flash);
 
-    return { group, mag, flash, magRestY: -0.092 };
+    return { group, flash, gltfScene: null };
+  }
+
+  _loadAk47Viewmodel() {
+    const loader = new GLTFLoader();
+    loader.load(
+      AK47_GLB_URL,
+      (gltf) => {
+        const model = gltf.scene;
+        // Scale preserving exact supplied silhouette & proportions (~0.88m viewmodel length)
+        // Align natural +3.5° right yaw in the GLB straight down -Z
+        const scale = 0.88;
+        model.scale.setScalar(scale);
+        model.rotation.y = 0.062;
+
+        let tris = 0;
+        let hasBaseColor = false;
+        let hasMR = false;
+        const meshNames = [];
+
+        model.traverse((obj) => {
+          obj.frustumCulled = false;
+          if (obj.isMesh) {
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+            meshNames.push(obj.name || 'mesh');
+            if (obj.geometry?.index) {
+              tris += Math.round(obj.geometry.index.count / 3);
+            } else if (obj.geometry?.attributes?.position) {
+              tris += Math.round(obj.geometry.attributes.position.count / 3);
+            }
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const mat of mats) {
+              if (!mat) continue;
+              if (mat.map) {
+                mat.map.colorSpace = THREE.SRGBColorSpace;
+                mat.map.anisotropy = this.maxAnisotropy;
+                mat.map.generateMipmaps = true;
+                mat.map.needsUpdate = true;
+                hasBaseColor = true;
+              }
+              if (mat.roughnessMap) {
+                mat.roughnessMap.anisotropy = this.maxAnisotropy;
+                mat.roughnessMap.needsUpdate = true;
+                hasMR = true;
+              }
+              if (mat.metalnessMap) {
+                mat.metalnessMap.anisotropy = this.maxAnisotropy;
+                mat.metalnessMap.needsUpdate = true;
+                hasMR = true;
+              }
+              if ('envMapIntensity' in mat) {
+                mat.envMapIntensity = 0.72;
+              }
+              mat.needsUpdate = true;
+            }
+          }
+        });
+
+        this.models.rifle.gltfScene = model;
+        this.models.rifle.group.add(model);
+
+        this.rifleInfo = {
+          loaded: true,
+          error: null,
+          triangles: tris,
+          hasBaseColor,
+          hasMetallicRoughness: hasMR,
+          meshNames,
+        };
+      },
+      undefined,
+      (err) => {
+        console.error('[WeaponView] Failed to load AK-47 GLB:', err);
+        this.rifleInfo.error = err?.message || 'Failed to load ak47_viewmodel.glb';
+      }
+    );
   }
 
   _buildShotgun() {
@@ -186,43 +212,34 @@ export class WeaponView {
     const wood = new THREE.MeshStandardMaterial({ color: 0x6f3e22, roughness: 0.62 });
     const brass = new THREE.MeshStandardMaterial({ color: 0xd4a644, roughness: 0.35, metalness: 0.78 });
 
-    // Receiver
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.078, 0.28), gunMetal);
     group.add(body);
-    // Heavy barrel
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.021, 0.56, 10), gunMetal);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.028, -0.38);
     group.add(barrel);
-    // Under-barrel shell tube
     const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.44, 10), gunMetal);
     tube.rotation.x = Math.PI / 2;
     tube.position.set(0, -0.008, -0.32);
     group.add(tube);
-    // Pump forend (animates back and forth!)
     const pump = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.056, 0.18), wood);
     pump.position.set(0, -0.01, -0.31);
     group.add(pump);
-    // Brass front bead sight
     const bead = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 8), brass);
     bead.position.set(0, 0.054, -0.62);
     group.add(bead);
-    // Rear notch
     const rear = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.015, 0.02), gunMetal);
     rear.position.set(0, 0.046, 0.06);
     group.add(rear);
-    // Stock
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.09, 0.3), wood);
     stock.position.set(0, -0.032, 0.25);
     stock.rotation.x = -0.14;
     group.add(stock);
-    // Side shell saddle accents
     for (let i = 0; i < 3; i++) {
       const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.045, 8), new THREE.MeshStandardMaterial({ color: 0xba2b25, roughness: 0.45 }));
       shell.position.set(-0.038, 0.0, -0.06 + i * 0.028);
       group.add(shell);
     }
-    // Forearms
     const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x222933, roughness: 0.85 });
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xc28e67, roughness: 0.78 });
     const leftHand = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.048, 0.09), skinMat);
@@ -249,19 +266,15 @@ export class WeaponView {
     const polymer = new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.72, metalness: 0.15 });
     const dotMat = new THREE.MeshBasicMaterial({ color: 0x4dff9e });
 
-    // Lower frame
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.038, 0.21), polymer);
     group.add(frame);
-    // Moving slide
     const slide = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.04, 0.21), gunMetal);
     slide.position.set(0, 0.036, 0);
     group.add(slide);
-    // Barrel tip
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.045, 8), gunMetal);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.036, -0.12);
     group.add(barrel);
-    // Grip + mag base
     const grip = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.12, 0.056), polymer);
     grip.position.set(0, -0.068, 0.065);
     grip.rotation.x = -0.22;
@@ -270,7 +283,6 @@ export class WeaponView {
     mag.position.set(0, -0.128, 0.078);
     mag.rotation.x = -0.22;
     group.add(mag);
-    // Night sight dots
     const d1 = new THREE.Mesh(new THREE.SphereGeometry(0.0032, 6, 6), dotMat);
     d1.position.set(-0.01, 0.06, 0.098);
     const d2 = d1.clone();
@@ -279,7 +291,6 @@ export class WeaponView {
     df.position.set(0, 0.06, -0.098);
     group.add(d1, d2, df);
 
-    // Hands gripping pistol
     const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x222933, roughness: 0.85 });
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xc28e67, roughness: 0.78 });
     const hands = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.072, 0.08), skinMat);
@@ -311,9 +322,10 @@ export class WeaponView {
 
   triggerFire(weaponId) {
     const w = WEAPONS[weaponId] || WEAPONS.rifle;
-    this.recoilZ = Math.min(0.18, this.recoilZ + w.recoilKick * 0.55);
-    this.recoilPitch = Math.min(0.24, this.recoilPitch + w.recoilKick * 1.15);
-    this.flashTimer = weaponId === 'shotgun' ? 0.075 : 0.05;
+    this.recoilZ = Math.min(0.16, this.recoilZ + w.recoilKick * 0.58);
+    this.recoilPitch = Math.min(0.22, this.recoilPitch + w.recoilKick * 1.1);
+    this.recoilRoll = clamp(this.recoilRoll + (Math.random() - 0.5) * 0.045, -0.06, 0.06);
+    this.flashTimer = weaponId === 'shotgun' ? 0.075 : 0.055;
     if (weaponId === 'shotgun') {
       this.pumpTimer = 0.45;
     } else if (weaponId === 'pistol') {
@@ -323,7 +335,7 @@ export class WeaponView {
     if (m?.flash) {
       m.flash.visible = true;
       m.flash.rotation.z = Math.random() * Math.PI * 2;
-      m.flash.scale.setScalar((weaponId === 'shotgun' ? 1.7 : weaponId === 'rifle' ? 1.05 : 0.85) * (0.85 + Math.random() * 0.35));
+      m.flash.scale.setScalar((weaponId === 'shotgun' ? 1.7 : weaponId === 'rifle' ? 1.15 : 0.85) * (0.88 + Math.random() * 0.3));
     }
   }
 
@@ -340,18 +352,27 @@ export class WeaponView {
   }
 
   addLookSway(dx, dy) {
-    this.swayX = clamp(this.swayX - dx * 0.00055, -0.045, 0.045);
-    this.swayY = clamp(this.swayY + dy * 0.00045, -0.035, 0.035);
+    this.swayVelX = clamp(this.swayVelX - dx * 0.0022, -0.25, 0.25);
+    this.swayVelY = clamp(this.swayVelY + dy * 0.0018, -0.2, 0.2);
+    this.swayRotY = clamp(this.swayRotY - dx * 0.0007, -0.075, 0.075);
+    this.swayRotX = clamp(this.swayRotX - dy * 0.00055, -0.055, 0.055);
   }
 
   getMuzzleWorldPosition(out = new THREE.Vector3()) {
-    const pose = this.poses[this.activeWeapon] || this.poses.rifle;
     const model = this.models[this.activeWeapon];
     if (model?.flash) {
-      return model.flash.getWorldPosition(out);
+      model.flash.getWorldPosition(this._scratchVec);
+      // Convert from vmCamera local space to worldCamera world space so tracers emit from barrel tip
+      this.camera.worldToLocal(this._scratchVec);
+      out.copy(this._scratchVec);
+      if (this.worldCamera) {
+        this.worldCamera.localToWorld(out);
+      }
+      return out;
     }
+    const pose = this.poses[this.activeWeapon] || this.poses.rifle;
     out.copy(pose.muzzleLocal);
-    this.root.localToWorld(out);
+    if (this.worldCamera) this.worldCamera.localToWorld(out);
     return out;
   }
 
@@ -359,8 +380,9 @@ export class WeaponView {
     this.root.visible = alive;
     if (!alive) return;
 
-    // Weapon switching dip & swap
+    // Weapon switch equip pull-up / dip
     let switchDip = 0;
+    let switchPitch = 0;
     if (this.switchTimer > 0) {
       this.switchTimer = Math.max(0, this.switchTimer - dt);
       const t = 1 - this.switchTimer / this.switchDuration;
@@ -370,18 +392,29 @@ export class WeaponView {
         this.models[this.activeWeapon].group.visible = true;
         this.pendingModel = null;
       }
-      switchDip = Math.sin(t * Math.PI) * 0.28;
+      const wave = Math.sin(t * Math.PI);
+      switchDip = wave * 0.28;
+      switchPitch = -wave * 0.45;
     }
 
     // Smooth ADS lerp
     const targetAds = ads && !this.reloading && !sprinting && this.switchTimer <= 0 ? 1 : 0;
     this.adsAmount += (targetAds - this.adsAmount) * Math.min(1, dt * 14);
 
-    // Decay sway & recoil
-    this.swayX += (0 - this.swayX) * Math.min(1, dt * 10);
-    this.swayY += (0 - this.swayY) * Math.min(1, dt * 10);
-    this.recoilZ += (0 - this.recoilZ) * Math.min(1, dt * 16);
-    this.recoilPitch += (0 - this.recoilPitch) * Math.min(1, dt * 14);
+    // Spring-damped mouse sway
+    const stiffness = 120;
+    const damping = 16;
+    this.swayVelX += (-stiffness * this.swayX - damping * this.swayVelX) * dt;
+    this.swayVelY += (-stiffness * this.swayY - damping * this.swayVelY) * dt;
+    this.swayX = clamp(this.swayX + this.swayVelX * dt, -0.048, 0.048);
+    this.swayY = clamp(this.swayY + this.swayVelY * dt, -0.036, 0.036);
+    this.swayRotX += (0 - this.swayRotX) * Math.min(1, dt * 12);
+    this.swayRotY += (0 - this.swayRotY) * Math.min(1, dt * 12);
+
+    // Fast recoil recovery
+    this.recoilZ += (0 - this.recoilZ) * Math.min(1, dt * 18);
+    this.recoilPitch += (0 - this.recoilPitch) * Math.min(1, dt * 16);
+    this.recoilRoll += (0 - this.recoilRoll) * Math.min(1, dt * 15);
 
     // Muzzle flash timer
     if (this.flashTimer > 0) {
@@ -393,7 +426,7 @@ export class WeaponView {
       }
     }
 
-    // Reload animation
+    // Reload dip / tilt animation
     let reloadDrop = 0;
     let reloadTilt = 0;
     let magDrop = 0;
@@ -402,8 +435,8 @@ export class WeaponView {
       const p = clamp(this.reloadElapsed / this.reloadDuration, 0, 1);
       this.reloadProgress = p;
       const wave = Math.sin(p * Math.PI);
-      reloadDrop = wave * 0.14;
-      reloadTilt = wave * 0.55;
+      reloadDrop = wave * 0.16;
+      reloadTilt = wave * 0.58;
       magDrop = p > 0.18 && p < 0.78 ? Math.sin(((p - 0.18) / 0.6) * Math.PI) * 0.15 : 0;
       if (p >= 1) {
         this.reloading = false;
@@ -411,7 +444,7 @@ export class WeaponView {
       }
     }
 
-    // Shotgun pump rack & pistol slide animation
+    // Shotgun pump rack & pistol slide animation (slots 2 & 3 unchanged)
     const activeModel = this.models[this.activeWeapon];
     if (this.activeWeapon === 'shotgun' && activeModel.pump) {
       let pumpOff = 0;
@@ -432,27 +465,32 @@ export class WeaponView {
       activeModel.mag.position.y = activeModel.magRestY - magDrop;
     }
 
-    // Bobbing & idle breath
-    const moveFactor = grounded ? clamp(speed / 5.5, 0, 1.35) : 0;
-    this.bobTime += dt * (sprinting ? 12.5 : 8.5) * Math.max(0.25, moveFactor);
-    const bobAmp = (1 - this.adsAmount * 0.78);
-    const bobX = Math.sin(this.bobTime) * 0.012 * moveFactor * bobAmp;
-    const bobY = Math.abs(Math.cos(this.bobTime)) * 0.014 * moveFactor * bobAmp;
-    const idleX = Math.sin(timeSec * 1.4) * 0.0028 * bobAmp;
-    const idleY = Math.cos(timeSec * 2.1) * 0.0024 * bobAmp;
+    // Velocity-synced figure-eight bob (pauses smoothly while airborne)
+    const targetBobWeight = grounded ? clamp(speed / 5.2, 0, 1.35) : 0;
+    this.bobWeight += (targetBobWeight - this.bobWeight) * Math.min(1, dt * 10);
+    if (grounded && speed > 0.25) {
+      this.bobTime += dt * (sprinting ? 12.2 : 8.4) * Math.max(0.4, Math.min(1.3, speed / 5.4));
+    }
+    const bobAmp = 1 - this.adsAmount * 0.8;
+    const bobX = Math.sin(this.bobTime) * 0.011 * this.bobWeight * bobAmp;
+    const bobY = Math.sin(this.bobTime * 2) * 0.0085 * this.bobWeight * bobAmp;
+
+    // Subtle idle breathing
+    const idleX = Math.sin(timeSec * 1.25) * 0.0022 * bobAmp;
+    const idleY = Math.cos(timeSec * 2.0) * 0.0026 * bobAmp;
 
     const pose = this.poses[this.activeWeapon] || this.poses.rifle;
     this.root.position.lerpVectors(pose.hipPos, pose.adsPos, this.adsAmount);
     this.root.position.x += this.swayX * bobAmp + bobX + idleX;
-    this.root.position.y += this.swayY * bobAmp - bobY + idleY - switchDip - reloadDrop;
+    this.root.position.y += this.swayY * bobAmp + bobY + idleY - switchDip - reloadDrop;
     this.root.position.z += this.recoilZ;
 
-    const sprintYaw = sprinting && !this.reloading ? 0.36 * (1 - this.adsAmount) : 0;
-    const sprintRoll = sprinting && !this.reloading ? -0.18 * (1 - this.adsAmount) : 0;
+    const sprintYaw = sprinting && !this.reloading ? 0.28 * (1 - this.adsAmount) : 0;
+    const sprintRoll = sprinting && !this.reloading ? -0.14 * (1 - this.adsAmount) : 0;
     this.root.rotation.set(
-      pose.hipRot.x * (1 - this.adsAmount) + this.recoilPitch - switchDip * 0.8 + reloadTilt * 0.35,
-      pose.hipRot.y * (1 - this.adsAmount) + sprintYaw,
-      reloadTilt * 0.65 + sprintRoll - this.swayX * 2.2
+      pose.hipRot.x * (1 - this.adsAmount) + this.recoilPitch + switchPitch + reloadTilt * 0.28 + this.swayRotX * bobAmp,
+      pose.hipRot.y * (1 - this.adsAmount) + sprintYaw + this.swayRotY * bobAmp,
+      pose.hipRot.z * (1 - this.adsAmount) + reloadTilt * 0.58 + sprintRoll + this.recoilRoll - this.swayX * 1.8
     );
   }
 
@@ -461,8 +499,13 @@ export class WeaponView {
     this.root.traverse((obj) => {
       if (obj.geometry) obj.geometry.dispose();
       if (obj.material) {
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m.map) m.map.dispose();
+          if (m.roughnessMap) m.roughnessMap.dispose();
+          if (m.metalnessMap) m.metalnessMap.dispose();
+          m.dispose();
+        }
       }
     });
   }

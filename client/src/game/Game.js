@@ -34,7 +34,7 @@ export class DooDooGame {
     this.fpsCamera = new FPSCamera(window.innerWidth, window.innerHeight);
     this.scene.add(this.fpsCamera.camera);
 
-    this.weapons = new WeaponView(this.fpsCamera.camera);
+    this.weapons = new WeaponView(this.gameScene.vmCamera, this.fpsCamera.camera, maxAniso);
     this.effects = new EffectsManager(this.scene);
     this.audio = new SoundEngine(this.settings);
     this.physics = new ClientPhysics();
