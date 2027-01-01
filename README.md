@@ -121,6 +121,26 @@ npm run test:e2e
 
 Spawns the production server, launches two isolated Chrome contexts, verifies live WebGL rendering, invalid room code UI error, modals, room creation & joining, countdown, keyboard movement, weapon switching, mute toggle, pause menu, leave-match forfeit victory screen, console error absence, and captures screenshots under `tests/screenshots/`.
 
+### 3. Full CI Check
+
+```bash
+npm test
+```
+
+Runs both `npm run test:waypoints` (42-node AI pathfinding collision check) and `npm run test:server` (18 server & anti-cheat checks).
+
+---
+
+## Automatic CI/CD Deployment (GitHub Actions → Render & Vercel)
+
+Every `git push` to `main` automatically runs [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) with concurrency cancellation:
+
+1. **`test`:** Installs dependencies (`npm ci`), runs `npm test` (waypoint validation + server regression suite), and verifies `npm run build`. Blocks both deploys if any check fails.
+2. **`deploy-backend`:** Triggers a Render deploy for the exact commit SHA via the Render REST API, polls until `live`, and confirms `https://doodoo-fps-server.onrender.com/health` returns HTTP `200` with matching `commit`.
+3. **`deploy-frontend`:** Pulls production settings, builds, and deploys prebuilt assets to `https://doodoo-fps.vercel.app`, then verifies HTTP `200`.
+
+Required GitHub Actions repository secrets (never committed to Git): `RENDER_API_KEY`, `RENDER_SERVICE_ID`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`. You can also trigger a redeploy manually from GitHub → **Actions** → **Test & Deploy DooDoo** → **Run workflow**.
+
 ---
 
 ## Linux VPS Deployment Guide (Ubuntu 22.04 / 24.04)

@@ -86,6 +86,7 @@ function healthPayload() {
     status: 'ok',
     ok: true,
     game: 'DooDoo FPS',
+    commit: process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || null,
     uptime,
     uptimeSec: uptime,
     ...roomManager.stats(),

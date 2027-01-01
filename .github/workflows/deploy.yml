@@ -1,0 +1,178 @@
+name: Test & Deploy DooDoo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate AI waypoints and run server regression tests
+        run: npm test
+
+      - name: Verify production frontend build
+        run: npm run build
+
+  deploy-backend:
+    name: Deploy Render Backend
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+      BACKEND_HEALTH_URL: https://doodoo-fps-server.onrender.com/health
+      TARGET_COMMIT: ${{ github.sha }}
+    steps:
+      - name: Trigger Render deploy and verify live commit SHA
+        shell: bash
+        run: |
+          node - <<'EOF'
+          const apiKey = process.env.RENDER_API_KEY;
+          const serviceId = process.env.RENDER_SERVICE_ID;
+          const commitId = process.env.TARGET_COMMIT;
+          const healthUrl = process.env.BACKEND_HEALTH_URL;
+
+          if (!apiKey || !serviceId) {
+            throw new Error('Missing RENDER_API_KEY or RENDER_SERVICE_ID secret');
+          }
+
+          const headers = {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          };
+
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+          async function run() {
+            console.log(`Triggering Render deploy for commit ${commitId.slice(0, 7)}...`);
+            const trigRes = await fetch(`https://api.render.com/v1/services/${serviceId}/deploys`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ commitId }),
+            });
+            if (!trigRes.ok) {
+              throw new Error(`Render deploy trigger failed: HTTP ${trigRes.status} ${await trigRes.text()}`);
+            }
+            const deploy = await trigRes.json();
+            const deployId = deploy.id;
+            console.log(`Created Render deploy ${deployId} (status: ${deploy.status})`);
+
+            let isLive = false;
+            for (let attempt = 1; attempt <= 45; attempt++) {
+              await sleep(8000);
+              const statusRes = await fetch(`https://api.render.com/v1/services/${serviceId}/deploys/${deployId}`, {
+                headers,
+              });
+              if (!statusRes.ok) {
+                console.warn(`Status poll warning: HTTP ${statusRes.status}`);
+                continue;
+              }
+              const info = await statusRes.json();
+              console.log(`[${attempt}/45] Render deploy ${deployId}: ${info.status}`);
+              if (info.status === 'live') {
+                isLive = true;
+                break;
+              }
+              if (['build_failed', 'update_failed', 'canceled', 'deactivated', 'pre_deploy_failed'].includes(info.status)) {
+                throw new Error(`Render deploy ${deployId} ended with status: ${info.status}`);
+              }
+            }
+            if (!isLive) {
+              throw new Error(`Timed out waiting for Render deploy ${deployId} to become live`);
+            }
+
+            // Confirm /health returns HTTP 200 with the exact newly pushed commit SHA
+            for (let attempt = 1; attempt <= 12; attempt++) {
+              try {
+                const hRes = await fetch(healthUrl, {
+                  headers: { Origin: 'https://doodoo-fps.vercel.app' },
+                });
+                if (hRes.ok) {
+                  const data = await hRes.json();
+                  console.log(`Health check [${attempt}/12]: HTTP ${hRes.status}, commit=${data.commit}`);
+                  if (data.status === 'ok' && data.commit === commitId) {
+                    console.log(`Verified Render backend live on commit ${commitId}`);
+                    return;
+                  }
+                } else {
+                  console.warn(`Health check [${attempt}/12]: HTTP ${hRes.status}`);
+                }
+              } catch (err) {
+                console.warn(`Health check [${attempt}/12] error: ${err.message}`);
+              }
+              await sleep(5000);
+            }
+            throw new Error(`Backend /health did not report expected commit ${commitId}`);
+          }
+
+          run().catch((err) => {
+            console.error(err.message);
+            process.exit(1);
+          });
+          EOF
+
+  deploy-frontend:
+    name: Deploy Vercel Frontend
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      FRONTEND_URL: https://doodoo-fps.vercel.app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Pull Vercel project settings and environment
+        run: npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      - name: Build production frontend bundle
+        run: npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
+
+      - name: Deploy prebuilt frontend to Vercel production
+        run: npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+
+      - name: Verify live Vercel HTTPS URL returns HTTP 200
+        shell: bash
+        run: |
+          for i in $(seq 1 10); do
+            CODE=$(curl -sS -o /dev/null -w "%{http_code}" "$FRONTEND_URL" || true)
+            echo "Frontend check [$i/10]: HTTP $CODE"
+            if [ "$CODE" = "200" ]; then
+              echo "Verified $FRONTEND_URL is live!"
+              exit 0
+            fi
+            sleep 4
+          done
+          echo "Frontend failed HTTP 200 verification"
+          exit 1
