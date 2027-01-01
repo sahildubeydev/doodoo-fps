@@ -15,6 +15,9 @@
     "test:e2e": "node tests/e2e.playwright.js"
   },
   "dependencies": {
+    "@fontsource/inter": "^6.0.3",
+    "@fontsource/jetbrains-mono": "^6.0.3",
+    "@fontsource/space-grotesk": "^6.0.2",
     "express": "^5.1.0",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1",
