@@ -33,6 +33,17 @@ export class MainMenuView {
             Create Private Room
           </button>
 
+          <div class="ai-row">
+            <select id="bot-difficulty-select" class="input ai-select" aria-label="AI Difficulty">
+              <option value="easy">Easy AI</option>
+              <option value="medium" selected>Medium AI</option>
+              <option value="hard">Hard AI</option>
+            </select>
+            <button id="btn-play-ai" class="btn btn--secondary" type="button">
+              Play vs AI
+            </button>
+          </div>
+
           <div class="divider-line">or join a duel</div>
 
           <div class="field">
@@ -71,14 +82,28 @@ export class MainMenuView {
     this.errorEl = this.el.querySelector('#menu-error');
     this.connDot = this.el.querySelector('#menu-conn-dot');
     this.createBtn = this.el.querySelector('#btn-create-room');
+    this.playAiBtn = this.el.querySelector('#btn-play-ai');
+    this.botDiffSelect = this.el.querySelector('#bot-difficulty-select');
     this.joinBtn = this.el.querySelector('#btn-join-room');
 
     try {
       const savedName = localStorage.getItem('doodoo_name');
       if (savedName) this.nameInput.value = savedName;
+      const savedDiff = localStorage.getItem('doodoo_bot_diff');
+      if (savedDiff && ['easy', 'medium', 'hard'].includes(savedDiff)) {
+        this.botDiffSelect.value = savedDiff;
+      }
     } catch {
       // ignore
     }
+
+    this.botDiffSelect.addEventListener('change', () => {
+      try {
+        localStorage.setItem('doodoo_bot_diff', this.botDiffSelect.value);
+      } catch {
+        // ignore
+      }
+    });
 
     this.codeInput.addEventListener('input', () => {
       this.codeInput.value = this.codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -93,6 +118,12 @@ export class MainMenuView {
       const name = this._getCleanName();
       this.setError('');
       this.handlers.onCreateRoom(name);
+    });
+
+    this.playAiBtn.addEventListener('click', () => {
+      const name = this._getCleanName();
+      this.setError('');
+      this.handlers.onCreateBotRoom(name, this.botDiffSelect.value);
     });
 
     this.joinBtn.addEventListener('click', () => this._handleJoin());
@@ -124,11 +155,13 @@ export class MainMenuView {
     this.connDot.classList.toggle('online', connected);
     this.connDot.textContent = connected ? 'Server Online' : 'Disconnected';
     this.createBtn.disabled = !connected;
+    this.playAiBtn.disabled = !connected;
     this.joinBtn.disabled = !connected;
   }
 
   setBusy(busy) {
     this.createBtn.disabled = busy;
+    this.playAiBtn.disabled = busy;
     this.joinBtn.disabled = busy;
   }
 

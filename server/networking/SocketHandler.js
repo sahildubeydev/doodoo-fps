@@ -38,6 +38,35 @@ export function registerSocketHandlers(io, roomManager) {
       }
     });
 
+    socket.on('create_bot_room', (payload, cb) => {
+      try {
+        const name = sanitizeName(payload?.name) || 'Player';
+        const diff = ['easy', 'medium', 'hard'].includes(payload?.difficulty) ? payload.difficulty : 'medium';
+        const { room, player } = roomManager.createBotRoom({ name, difficulty: diff, socketId: socket.id });
+        socket.join(room.code);
+        ackSafe(cb, {
+          ok: true,
+          code: room.code,
+          playerId: player.id,
+          slot: player.slot,
+          reconnectToken: player.reconnectToken,
+          isBotMatch: true,
+          difficulty: diff,
+          lobby: room.toLobbyState(),
+        });
+        io.to(room.code).emit('lobby_update', room.toLobbyState());
+        // Delay one tick so the ack sets playerId/roomCode on the client before match_countdown
+        setImmediate(() => {
+          if (room.players.size === 2 && room.hasHumansConnected()) {
+            room.simulation.maybeStartCountdown();
+          }
+        });
+      } catch (err) {
+        console.error('[create_bot_room]', err);
+        ackSafe(cb, { ok: false, error: 'server_error', message: 'Failed to start AI match.' });
+      }
+    });
+
     socket.on('join_room', (payload, cb) => {
       try {
         const code = payload?.code;

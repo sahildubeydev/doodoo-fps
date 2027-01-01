@@ -165,6 +165,10 @@ export class SocketClient {
     return this._emitAck('create_room', { name });
   }
 
+  createBotRoom(name, difficulty = 'medium') {
+    return this._emitAck('create_bot_room', { name, difficulty });
+  }
+
   joinRoom(code, name) {
     return this._emitAck('join_room', { code, name });
   }

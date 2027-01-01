@@ -17,15 +17,17 @@ export function createInitialWeaponCooldowns() {
 }
 
 export class PlayerState {
-  constructor({ id, slot, name, socketId, reconnectToken }) {
+  constructor({ id, slot, name, socketId, reconnectToken, isBot = false, difficulty = null }) {
     this.id = id;
     this.slot = slot; // 'p1' or 'p2'
     this.name = (name || (slot === 'p1' ? 'Player 1' : 'Player 2')).slice(0, 18);
     this.socketId = socketId;
     this.reconnectToken = reconnectToken;
+    this.isBot = !!isBot;
+    this.difficulty = difficulty || null;
     this.connected = true;
     this.disconnectedAt = 0;
-    this.ready = false;
+    this.ready = !!isBot;
     this.rematchRequested = false;
 
     // Spatial state
@@ -162,6 +164,8 @@ export class PlayerState {
       id: this.id,
       slot: this.slot,
       name: this.name,
+      isBot: this.isBot,
+      difficulty: this.difficulty,
       connected: this.connected,
       ready: this.ready,
       rematchRequested: this.rematchRequested,
@@ -198,6 +202,8 @@ export class PlayerState {
       id: this.id,
       slot: this.slot,
       name: this.name,
+      isBot: this.isBot,
+      difficulty: this.difficulty,
       kills: this.kills,
       deaths: this.deaths,
       shotsFired: this.shotsFired,

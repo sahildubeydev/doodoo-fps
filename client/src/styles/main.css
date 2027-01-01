@@ -241,6 +241,32 @@ html, body {
   gap: 10px;
 }
 
+.ai-row {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  gap: 10px;
+}
+
+.ai-select {
+  cursor: pointer;
+  font-weight: 600;
+  padding-right: 10px;
+}
+
+.bot-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: var(--teal-soft);
+  color: #5eead4;
+  vertical-align: middle;
+}
+
 .divider-line {
   display: flex;
   align-items: center;

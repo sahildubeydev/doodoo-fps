@@ -28,6 +28,11 @@ export class GameSimulation {
     this.lastBroadcastAt = 0;
     this.tickTimer = null;
     this.lastTickAt = Date.now();
+    this.botController = null;
+  }
+
+  attachBotController(controller) {
+    this.botController = controller;
   }
 
   startLoop() {
@@ -438,6 +443,10 @@ export class GameSimulation {
     }
     player.rematchRequested = true;
     const players = this.getPlayers();
+    // Auto-agree immediately when playing solo against AI
+    for (const p of players) {
+      if (p.isBot) p.rematchRequested = true;
+    }
     this.emit('rematch_update', {
       requests: players.map((p) => ({ id: p.id, name: p.name, requested: p.rematchRequested })),
     });
@@ -508,6 +517,11 @@ export class GameSimulation {
         }
         this.endMatch(winner, 'time_limit', now);
       }
+    }
+
+    // Step AI bot before processing player movement inputs
+    if (this.botController) {
+      this.botController.update(now, dt);
     }
 
     // Process each player

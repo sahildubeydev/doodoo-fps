@@ -78,7 +78,7 @@ export class ResultsView {
     const rows = [me, opp].filter(Boolean);
     this.statsBodyEl.innerHTML = rows.map((r) => `
       <tr>
-        <td style="font-weight:600;">${this._esc(r.name)}${r.id === myId ? ' (You)' : ''}</td>
+        <td style="font-weight:600;">${this._esc(r.name)}${r.id === myId ? ' (You)' : r.isBot ? ` <span class="bot-tag">AI${r.difficulty ? ' • ' + this._esc(r.difficulty.toUpperCase()) : ''}</span>` : ''}</td>
         <td>${r.kills}</td>
         <td>${r.deaths}</td>
         <td>${r.accuracy}%</td>
@@ -88,11 +88,14 @@ export class ResultsView {
     `).join('');
 
     const oppLeft = payload.reason === 'opponent_left' || payload.reason === 'disconnect' || !opp;
+    const isBotMatch = !!opp?.isBot;
     this.rematchBtn.disabled = oppLeft;
-    this.rematchBtn.textContent = 'Request Rematch';
+    this.rematchBtn.textContent = isBotMatch ? 'Play Again (AI)' : 'Request Rematch';
     this.rematchStatusEl.textContent = oppLeft
       ? 'Opponent left — return to the menu to start a new room.'
-      : 'Both players must agree to restart (0/2 ready).';
+      : isBotMatch
+        ? 'Instant rematch ready — click Play Again to restart.'
+        : 'Both players must agree to restart (0/2 ready).';
 
     this.el.classList.add('active');
   }

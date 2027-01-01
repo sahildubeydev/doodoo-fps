@@ -14,6 +14,54 @@ export const MATCH_RULES = {
   MATCH_MAX_DURATION_MS: 10 * 60 * 1000, // 10 min safety cap
 };
 
+export const BOT_DIFFICULTIES = {
+  easy: {
+    id: 'easy',
+    label: 'Easy',
+    name: 'Rookie Bot',
+    turnSpeed: 3.2, // rad/s
+    reactionMs: 680,
+    aimErrorRad: 0.115,
+    headshotChance: 0.06,
+    burstIntervalMs: 360,
+    moveAggression: 0.55,
+    strafeRate: 0.25,
+    useCrouch: false,
+    useJump: false,
+    preferredRange: 14,
+  },
+  medium: {
+    id: 'medium',
+    label: 'Medium',
+    name: 'Sector Bot',
+    turnSpeed: 5.5,
+    reactionMs: 380,
+    aimErrorRad: 0.06,
+    headshotChance: 0.16,
+    burstIntervalMs: 185,
+    moveAggression: 0.78,
+    strafeRate: 0.58,
+    useCrouch: true,
+    useJump: true,
+    preferredRange: 11,
+  },
+  hard: {
+    id: 'hard',
+    label: 'Hard',
+    name: 'CyberHub Bot',
+    turnSpeed: 8.8,
+    reactionMs: 180,
+    aimErrorRad: 0.026,
+    headshotChance: 0.34,
+    burstIntervalMs: 120,
+    moveAggression: 0.94,
+    strafeRate: 0.85,
+    useCrouch: true,
+    useJump: true,
+    preferredRange: 9,
+  },
+};
+
 export const NETWORK_CONFIG = {
   SERVER_TICK_RATE: 30, // Hz physics & broadcast tick
   CLIENT_INPUT_RATE: 60, // Hz max input send rate

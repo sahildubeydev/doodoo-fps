@@ -1,7 +1,8 @@
 import crypto from 'crypto';
-import { MATCH_RULES, MATCH_STATES } from '../../shared/constants.js';
+import { BOT_DIFFICULTIES, MATCH_RULES, MATCH_STATES } from '../../shared/constants.js';
 import { PlayerState } from '../game/PlayerState.js';
 import { GameSimulation } from '../game/GameSimulation.js';
+import { BotController } from '../game/BotController.js';
 
 export class Room {
   constructor(code, io) {
@@ -20,7 +21,7 @@ export class Room {
     this.simulation.startLoop();
   }
 
-  addPlayer({ name, socketId }) {
+  addPlayer({ name, socketId, isBot = false, difficulty = null }) {
     if (this.players.size >= MATCH_RULES.MAX_PLAYERS) {
       return { error: 'room_full' };
     }
@@ -28,13 +29,42 @@ export class Room {
     const slot = existingSlots.has('p1') ? 'p2' : 'p1';
     const id = crypto.randomUUID();
     const reconnectToken = crypto.randomBytes(16).toString('hex');
-    const player = new PlayerState({ id, slot, name, socketId, reconnectToken });
+    const player = new PlayerState({ id, slot, name, socketId, reconnectToken, isBot, difficulty });
     this.players.set(id, player);
     this.lastActivityAt = Date.now();
     return { player };
   }
 
+  addBot(difficulty = 'medium') {
+    const cfg = BOT_DIFFICULTIES[difficulty] || BOT_DIFFICULTIES.medium;
+    const res = this.addPlayer({
+      name: cfg.name,
+      socketId: null,
+      isBot: true,
+      difficulty: cfg.id,
+    });
+    if (res.error) return res;
+    const controller = new BotController(this.simulation, res.player, cfg.id);
+    this.simulation.attachBotController(controller);
+    return res;
+  }
+
+  hasHumansConnected() {
+    for (const p of this.players.values()) {
+      if (!p.isBot && p.connected) return true;
+    }
+    return false;
+  }
+
+  hasHumans() {
+    for (const p of this.players.values()) {
+      if (!p.isBot) return true;
+    }
+    return false;
+  }
+
   getPlayerBySocket(socketId) {
+    if (!socketId) return null;
     for (const p of this.players.values()) {
       if (p.socketId === socketId) return p;
     }
@@ -57,7 +87,7 @@ export class Room {
       this.simulation.abortCountdown();
     } else if (this.simulation.state === MATCH_STATES.PLAYING) {
       const remaining = Array.from(this.players.values())[0];
-      if (remaining) {
+      if (remaining && !remaining.isBot) {
         this.simulation.endMatch(remaining.id, 'opponent_left');
       } else {
         this.simulation.state = MATCH_STATES.WAITING;
@@ -66,7 +96,7 @@ export class Room {
       this.simulation.state = MATCH_STATES.WAITING;
       for (const p of this.players.values()) {
         p.rematchRequested = false;
-        p.ready = false;
+        p.ready = p.isBot;
       }
     }
   }
@@ -77,10 +107,13 @@ export class Room {
       code: this.code,
       matchState: this.simulation.state,
       killsToWin: MATCH_RULES.KILLS_TO_WIN,
+      isBotMatch: players.some((p) => p.isBot),
       players: players.map((p) => ({
         id: p.id,
         slot: p.slot,
         name: p.name,
+        isBot: p.isBot,
+        difficulty: p.difficulty,
         connected: p.connected,
         ready: p.ready,
         kills: p.kills,
@@ -126,6 +159,13 @@ export class RoomManager {
     this.rooms.set(code, room);
     this.socketToRoom.set(socketId, { code, playerId: res.player.id });
     return { room, player: res.player };
+  }
+
+  createBotRoom({ name, difficulty = 'medium', socketId }) {
+    const { room, player } = this.createRoom({ name, socketId });
+    const botRes = room.addBot(difficulty);
+    player.ready = true;
+    return { room, player, bot: botRes.player };
   }
 
   joinRoom({ code, name, socketId }) {
@@ -187,7 +227,7 @@ export class RoomManager {
     const { room, player } = ctx;
     this.socketToRoom.delete(socketId);
     room.removePlayer(player.id);
-    if (room.players.size === 0) {
+    if (room.players.size === 0 || !room.hasHumans()) {
       room.dispose();
       this.rooms.delete(room.code);
     }
@@ -224,20 +264,20 @@ export class RoomManager {
     const now = Date.now();
     for (const [code, room] of this.rooms.entries()) {
       const players = Array.from(room.players.values());
-      const anyConnected = players.some((p) => p.connected);
+      const anyHumanConnected = room.hasHumansConnected();
 
       // Remove disconnected lobby players past grace period
       if (room.simulation.state === MATCH_STATES.WAITING) {
         for (const p of players) {
-          if (!p.connected && p.disconnectedAt && now - p.disconnectedAt >= MATCH_RULES.DISCONNECT_GRACE_MS) {
+          if (!p.isBot && !p.connected && p.disconnectedAt && now - p.disconnectedAt >= MATCH_RULES.DISCONNECT_GRACE_MS) {
             room.removePlayer(p.id);
           }
         }
       }
 
-      const empty = room.players.size === 0;
+      const empty = room.players.size === 0 || !room.hasHumans();
       const stale = now - room.lastActivityAt > MATCH_RULES.ROOM_EXPIRE_MS;
-      const abandoned = !anyConnected && now - room.lastActivityAt > MATCH_RULES.DISCONNECT_GRACE_MS + 10000;
+      const abandoned = !anyHumanConnected && now - room.lastActivityAt > MATCH_RULES.DISCONNECT_GRACE_MS + 10000;
       if (empty || stale || abandoned) {
         room.dispose();
         this.rooms.delete(code);

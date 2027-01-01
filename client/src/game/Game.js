@@ -431,6 +431,20 @@ export class DooDooGame {
     this._applyRoomState(res);
   }
 
+  async createBotRoom(name, difficulty = 'medium') {
+    this.audio.unlock();
+    this.audio.playUI('click');
+    this.ui.menu.setBusy(true);
+    const res = await this.socket.createBotRoom(name, difficulty);
+    this.ui.menu.setBusy(false);
+    if (!res.ok) {
+      this.audio.playUI('error');
+      this.ui.menu.setError(res.message || 'Could not start AI match.');
+      return;
+    }
+    this._applyRoomState(res);
+  }
+
   async joinRoom(code, name) {
     this.audio.unlock();
     this.audio.playUI('click');

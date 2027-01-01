@@ -11,6 +11,7 @@ export class UIManager {
 
     this.menu = new MainMenuView({
       onCreateRoom: (name) => handlers.onCreateRoom(name),
+      onCreateBotRoom: (name, difficulty) => handlers.onCreateBotRoom(name, difficulty),
       onJoinRoom: (code, name) => handlers.onJoinRoom(code, name),
       onOpenSettings: () => this.openSettings(),
       onOpenHelp: () => this.openHelp(),

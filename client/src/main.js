@@ -24,6 +24,7 @@ let game = null;
 
 const ui = new UIManager(uiRoot, settings, {
   onCreateRoom: (name) => game?.createRoom(name),
+  onCreateBotRoom: (name, difficulty) => game?.createBotRoom(name, difficulty),
   onJoinRoom: (code, name) => game?.joinRoom(code, name),
   onLeaveRoom: () => game?.leaveRoom(),
   onToggleReady: (ready) => game?.toggleReady(ready),
